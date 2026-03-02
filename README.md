@@ -39,13 +39,13 @@ npm run timesheet -- --repo ../my-app --name "Jane Doe" --company "Acme Corp"
 **Specific week (e.g. week of Feb 8, 2026):**
 
 ```bash
-node timesheet.js --repo ~/code/station-index --name "Satya" --company "Fillip" --start 2026-02-08
+node timesheet.js --repo ~/code/my-project --name "Your Name" --company "Your Company" --start 2026-02-08
 ```
 
 **25 hours that week, save to a folder:**
 
 ```bash
-node timesheet.js --repo . --name "Satya" --company "Fillip" --start 2026-02-08 --hours 25 --output-path ./timesheets
+node timesheet.js --repo . --name "Your Name" --company "Your Company" --start 2026-02-08 --hours 25 --output-path ./timesheets
 ```
 
 **From inside the project you’re reporting on:**

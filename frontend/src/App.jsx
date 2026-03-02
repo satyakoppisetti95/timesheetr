@@ -25,7 +25,7 @@ function toISODate(d) {
 
 function App() {
   const [companyName, setCompanyName] = useState('')
-  const [employeeName, setEmployeeName] = useState('Satya')
+  const [employeeName, setEmployeeName] = useState('')
   const [payPeriodStartISO, setPayPeriodStartISO] = useState(toISODate(defaultStart))
   const [payPeriodEndISO, setPayPeriodEndISO] = useState(toISODate(new Date(2026, 1, 15)))
   const payPeriodStart = formatDate(new Date(payPeriodStartISO))
