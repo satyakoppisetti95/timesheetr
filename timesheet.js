@@ -1,0 +1,152 @@
+#!/usr/bin/env node
+
+import { execFileSync } from 'child_process'
+import path from 'path'
+import fs from 'fs'
+import { fileURLToPath } from 'url'
+import { buildTimesheetHtml, generatePdf } from './lib/pdf.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+function parseArgs() {
+  const args = process.argv.slice(2)
+  const out = { repo: null, name: null, company: null, start: null, hours: 20, outputPath: process.cwd() }
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--repo' && args[i + 1]) {
+      out.repo = args[++i]
+    } else if (args[i] === '--name' && args[i + 1]) {
+      out.name = args[++i]
+    } else if (args[i] === '--company' && args[i + 1]) {
+      out.company = args[++i]
+    } else if (args[i] === '--start' && args[i + 1]) {
+      out.start = args[++i]
+    } else if (args[i] === '--hours' && args[i + 1]) {
+      out.hours = parseFloat(args[++i])
+    } else if (args[i] === '--output-path' && args[i + 1]) {
+      out.outputPath = args[++i]
+    }
+  }
+  return out
+}
+
+/** Get Sunday 00:00 of the week that contains the given date. */
+function getSundayOfWeek(dateInput) {
+  const d = new Date(dateInput)
+  if (isNaN(d.getTime())) throw new Error(`Invalid date: ${dateInput}`)
+  const day = d.getDay()
+  const sunday = new Date(d)
+  sunday.setDate(d.getDate() - day)
+  sunday.setHours(0, 0, 0, 0)
+  return sunday
+}
+
+function formatDate(d) {
+  return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+}
+
+function toISODate(d) {
+  return d.toISOString().slice(0, 10)
+}
+
+function getWeekDates(sunday) {
+  return DAYS.map((_, i) => {
+    const d = new Date(sunday)
+    d.setDate(sunday.getDate() + i)
+    return { day: DAYS[i], date: d }
+  })
+}
+
+function getGitLogs(repoPath, startDate, endDate) {
+  const startStr = toISODate(startDate)
+  const endStr = toISODate(endDate)
+  return execFileSync('git', [
+    '-C', repoPath,
+    'log',
+    `--since=${startStr}`,
+    `--until=${endStr}`,
+    '--pretty=format:%s',
+    '--date=short'
+  ], { encoding: 'utf8', maxBuffer: 2 * 1024 * 1024 })
+}
+
+async function main() {
+  const { repo, name, company, start, hours, outputPath } = parseArgs()
+
+  if (!repo || !name || !company) {
+    console.error('Usage: node timesheet.js --repo <path> --name <name> --company <company> [--start <date>] [--hours <number>] [--output-path <dir>]')
+    console.error('  --repo        Path to git repo (required)')
+    console.error('  --name        Name for timesheet (required)')
+    console.error('  --company     Company name for timesheet title (required)')
+    console.error('  --start       Start date (default: Sunday of current week); week always starts Sunday')
+    console.error('  --hours       Total hours (default: 20), split equally Mon–Fri')
+    console.error('  --output-path Directory for PDF (default: current directory)')
+    process.exit(1)
+  }
+
+  const startDateInput = start || toISODate(new Date())
+  const sunday = getSundayOfWeek(startDateInput)
+  const weekDates = getWeekDates(sunday)
+  const saturday = weekDates[6].date
+  const payPeriodStart = formatDate(sunday)
+  const payPeriodEnd = formatDate(saturday)
+
+  const hoursPerWeekday = Number.isFinite(hours) && hours >= 0 ? hours : 20
+  const hoursPerDay = hoursPerWeekday / 5
+  const hourByDay = [0, hoursPerDay, hoursPerDay, hoursPerDay, hoursPerDay, hoursPerDay, 0]
+  const totalHours = hourByDay.reduce((a, b) => a + b, 0)
+
+  const repoResolved = path.isAbsolute(repo) ? repo : path.resolve(process.cwd(), repo)
+  if (!fs.existsSync(repoResolved)) {
+    console.error('Repo path does not exist:', repoResolved)
+    process.exit(1)
+  }
+
+  const endDateForGit = new Date(saturday)
+  endDateForGit.setDate(saturday.getDate() + 1)
+  let description = ''
+  try {
+    description = getGitLogs(repoResolved, sunday, endDateForGit).trim() || '(No commits in this period)'
+  } catch (e) {
+    console.error('Git log failed:', e.message)
+    process.exit(1)
+  }
+
+  const projectName = path.basename(repoResolved)
+  const rows = weekDates.map(({ day, date }, i) => ({
+    day,
+    date: formatDate(date),
+    projectName,
+    taskDescription: '',
+    hours: String(hourByDay[i] || '')
+  }))
+
+  const data = {
+    company,
+    employeeName: name,
+    payPeriodStart,
+    payPeriodEnd,
+    rows,
+    totalHours,
+    description
+  }
+
+  const html = buildTimesheetHtml(data)
+  const pdfBuffer = await generatePdf(html)
+
+  const outputDir = path.resolve(process.cwd(), outputPath)
+  if (!fs.existsSync(outputDir)) {
+    fs.mkdirSync(outputDir, { recursive: true })
+  }
+  const safeName = name.replace(/\s+/g, '-').replace(/[^\w\-.]/g, '')
+  const filename = `timesheet-${safeName || 'timesheet'}-${toISODate(sunday)}.pdf`
+  const outFile = path.join(outputDir, filename)
+  fs.writeFileSync(outFile, pdfBuffer)
+  console.log('Wrote', outFile)
+}
+
+main().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})
