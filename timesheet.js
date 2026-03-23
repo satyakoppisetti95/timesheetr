@@ -3,16 +3,17 @@
 import { execFileSync } from 'child_process'
 import path from 'path'
 import fs from 'fs'
-import { fileURLToPath } from 'url'
+import dotenv from 'dotenv'
+import OpenAI from 'openai'
 import { buildTimesheetHtml, generatePdf } from './lib/pdf.js'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+dotenv.config({ quiet: true })
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 function parseArgs() {
   const args = process.argv.slice(2)
-  const out = { repo: null, name: null, company: null, start: null, hours: 20, outputPath: process.cwd() }
+  const out = { repo: null, name: null, company: null, start: null, hours: 20, outputPath: process.cwd(), summarize: false }
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--repo' && args[i + 1]) {
       out.repo = args[++i]
@@ -26,6 +27,8 @@ function parseArgs() {
       out.hours = parseFloat(args[++i])
     } else if (args[i] === '--output-path' && args[i + 1]) {
       out.outputPath = args[++i]
+    } else if (args[i] === '--summarize') {
+      out.summarize = true
     }
   }
   return out
@@ -71,17 +74,69 @@ function getGitLogs(repoPath, startDate, endDate) {
   ], { encoding: 'utf8', maxBuffer: 2 * 1024 * 1024 })
 }
 
+async function summarizeDescriptionWithOpenAI(rawDescription) {
+  const apiKey = process.env.OPENAI_API_KEY
+  if (!apiKey) {
+    console.warn('Warning: --summarize requested but OPENAI_API_KEY is not set. Using raw git log lines.')
+    return rawDescription
+  }
+  if (!rawDescription || rawDescription === '(No commits in this period)') {
+    return rawDescription
+  }
+
+  const lines = rawDescription.split('\n').map((l) => l.trim()).filter(Boolean)
+  if (lines.length === 0) return rawDescription
+
+  // Safety guard to avoid large prompts/costs from huge histories.
+  const maxLines = 200
+  const trimmed = lines.slice(0, maxLines)
+  if (lines.length > maxLines) {
+    console.warn(`Warning: limiting summarization input to first ${maxLines} commits.`)
+  }
+
+  try {
+    const client = new OpenAI({ apiKey })
+    const prompt = [
+      'Summarize these git commit subjects into concise timesheet task points.',
+      'Rules:',
+      '- Output plain text only',
+      '- One point per line',
+      '- No numbering and no bullet characters',
+      '- Keep concrete engineering actions',
+      '',
+      'Commit subjects:',
+      ...trimmed
+    ].join('\n')
+
+    const response = await client.responses.create({
+      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      input: prompt
+    })
+
+    const text = (response.output_text || '').trim()
+    if (!text) {
+      console.warn('Warning: summarize returned empty output. Using raw git log lines.')
+      return rawDescription
+    }
+    return text
+  } catch (err) {
+    console.warn(`Warning: summarize failed (${err.message}). Using raw git log lines.`)
+    return rawDescription
+  }
+}
+
 async function main() {
-  const { repo, name, company, start, hours, outputPath } = parseArgs()
+  const { repo, name, company, start, hours, outputPath, summarize } = parseArgs()
 
   if (!repo || !name || !company) {
-    console.error('Usage: node timesheet.js --repo <path> --name <name> --company <company> [--start <date>] [--hours <number>] [--output-path <dir>]')
+    console.error('Usage: node timesheet.js --repo <path> --name <name> --company <company> [--start <date>] [--hours <number>] [--output-path <dir>] [--summarize]')
     console.error('  --repo        Path to git repo (required)')
     console.error('  --name        Name for timesheet (required)')
     console.error('  --company     Company name for timesheet title (required)')
     console.error('  --start       Start date (default: Sunday of current week); week always starts Sunday')
     console.error('  --hours       Total hours (default: 20), split equally Mon–Fri')
     console.error('  --output-path Directory for PDF (default: current directory)')
+    console.error('  --summarize   Use OpenAI to condense commit lines into compact task points')
     process.exit(1)
   }
 
@@ -111,6 +166,9 @@ async function main() {
   } catch (e) {
     console.error('Git log failed:', e.message)
     process.exit(1)
+  }
+  if (summarize) {
+    description = await summarizeDescriptionWithOpenAI(description)
   }
 
   const projectName = path.basename(repoResolved)

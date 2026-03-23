@@ -17,6 +17,13 @@ node timesheet.js --repo /path/to/your/project --name "Your Name" --company "You
 # PDF written to ./timesheet-Your-Name-YYYY-MM-DD.pdf
 ```
 
+To enable AI summarization:
+
+```bash
+cp .env.example .env
+# add OPENAI_API_KEY=...
+```
+
 Or use the npm script:
 
 ```bash
@@ -33,6 +40,7 @@ npm run timesheet -- --repo ../my-app --name "Jane Doe" --company "Acme Corp"
 | `--start` | No | Any date in the week; the week is always **Sunday–Saturday**. Default: today (current week). |
 | `--hours` | No | Total hours for the week. Split equally across Mon–Fri; Sat/Sun are 0. Default: 20. |
 | `--output-path` | No | Directory for the PDF. Default: current directory. |
+| `--summarize` | No | Use OpenAI to summarize commit subjects into compact timesheet points. |
 
 ### Examples
 
@@ -40,6 +48,12 @@ npm run timesheet -- --repo ../my-app --name "Jane Doe" --company "Acme Corp"
 
 ```bash
 node timesheet.js --repo ~/code/my-project --name "Your Name" --company "Your Company" --start 2026-02-08
+```
+
+**Same command with AI summarization:**
+
+```bash
+node timesheet.js --repo ~/code/my-project --name "Your Name" --company "Your Company" --start 2026-02-08 --summarize
 ```
 
 **25 hours that week, save to a folder:**
@@ -61,6 +75,12 @@ node /path/to/timesheetr/timesheet.js --repo . --name "Your Name" --company "You
 2. **Description:** `git log --since=<sunday> --until=<saturday+1> --pretty=format:%s` is run in `--repo`; each commit subject becomes one numbered line in the “Task Description & Details” column.
 3. **Hours:** Total `--hours` is divided evenly across Monday–Friday (e.g. 20 → 4 per day). Saturday and Sunday are 0.
 4. **Output:** One A4 PDF per run, filename like `timesheet-<name>-<sunday-YYYY-MM-DD>.pdf`.
+
+### AI summarize safety rules
+
+- If `--summarize` is passed but `OPENAI_API_KEY` is missing, the script prints a warning and falls back to raw git commit lines.
+- If OpenAI request fails or returns empty content, the script prints a warning and falls back to raw git commit lines.
+- Summarization input is capped to the first 200 commit lines for safety/cost control.
 
 ---
 

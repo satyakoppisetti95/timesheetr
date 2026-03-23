@@ -10,7 +10,9 @@
     "timesheet": "node timesheet.js"
   },
   "dependencies": {
+    "dotenv": "^17.3.1",
     "express": "^4.21.0",
+    "openai": "^6.32.0",
     "puppeteer": "^23.0.0"
   }
 }
